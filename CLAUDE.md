@@ -19,6 +19,8 @@ CUSS1 15FT QUAD is the only configuration kept. The 104 in default and the old 1
 
 Known problems, unresolved: mains start at 144% extension (above 100% spec point and 140% min ultimate elongation); brakes reach ~256% at the stop; ~1 in of rail left.
 
+Findings, brake options, push-bar load, fastener rules, cord-model limits and test plan: see DESIGN-NOTES.md.
+
 ## Model
 - Per cord: p = ln(F75/F100)/ln(0.75), F(e) = F100 * max(e,0)^p, using MIL-C-5651D low/mid/high values.
 - Main e = (loaded - relaxed - x)/relaxed; brake e = max(x - engage, 0)/brake_relaxed. Cord path assumed to shorten 1:1 with travel (unverified for the 720 in routing).

@@ -489,6 +489,68 @@ function renderStretch(p, released, brakeStop) {
   $('stretch-summary').textContent = STATUS_TEXT[worst];
 }
 
+// live worked math, same functions as the model
+function renderMath(r) {
+  const { p, released, v, brakeStop, targetEnergy, inclineWork, engineWork, idealBungeeWork } = r;
+  const n = fmt, inch = m => n(m / INCH, 1), deg = n(p.rad * 180 / Math.PI, 1);
+  const steps = [];
+  const add = (label, formula, work) => steps.push(`<li><div class="m-label">${label}</div><code>${formula}</code><code class="m-work">${work}</code></li>`);
+  if (mode === 'bungee') p.sets.forEach((s, i) => {
+    const spec = specFor(s.diameter, p.forceCase);
+    const k = Math.log(spec.f75 / spec.f100) / Math.log(0.75);
+    const e0 = (s.stretched - s.natural) / s.natural;
+    const f = cordForce(e0, p.forceCase, s.diameter);
+    const tag = p.sets.length > 1 ? ` · set ${i + 1}` : '';
+    add(`Cord curve${tag}`, 'F(e) = F100 · e^p, with p chosen so F(0.75) = F75:  p = ln(F75 / F100) / ln 0.75',
+      `${CORD_SPECS[s.diameter].label} ${p.forceCase}: F75 = ${n(spec.f75 / LBF, 1)} lbf, F100 = ${n(spec.f100 / LBF, 1)} lbf (${n(spec.f100, 1)} N) → p = ln ${n(spec.f75 / spec.f100, 3)} / ln 0.75 = ${n(k, 3)}`);
+    add(`Start stretch${tag}`, 'e = (stretched − unstretched) / unstretched',
+      `(${inch(s.stretched)} − ${inch(s.natural)}) / ${inch(s.natural)} = ${n(e0, 3)} (${n(e0 * 100, 0)}%)`);
+    add(`Start force${tag}`, 'F = F100 · e^p × count × unloading',
+      `${n(spec.f100, 1)} × ${n(e0, 3)}^${n(k, 3)} = ${n(f, 1)} N per cord × ${s.count} × ${n(p.efficiency, 2)} = ${n(s.count * f * p.efficiency, 1)} N`);
+  });
+  else add('Launch force', 'F = constant', `${n(p.constantForce, 0)} N`);
+  const f0 = pull(0, p), b0 = brakePull(0, p);
+  const grav = p.mass * G * Math.sin(p.rad), roll = p.rolling * p.mass * G * Math.cos(p.rad);
+  const net0 = f0 + p.thrust - grav - roll - b0;
+  add('Resistance at start', 'R = m·g·sin θ + μ·m·g·cos θ + ½·ρ·CdA·v²',
+    `${n(p.mass, 2)}·${n(G, 2)}·sin ${deg}° + ${n(p.rolling, 3)}·${n(p.mass, 2)}·${n(G, 2)}·cos ${deg}° + 0 = ${n(grav, 1)} + ${n(roll, 1)} = ${n(grav + roll, 1)} N`);
+  add('Net force at start', 'F_net = F_cords + T − R − F_brake',
+    `${n(f0, 1)} + ${n(p.thrust, 1)} − ${n(grav + roll, 1)} − ${n(b0, 1)} = ${n(net0, 1)} N`);
+  add('Acceleration at start', 'a = F_net / (m_plane + m_carriage)',
+    `${n(net0, 1)} / ${n(p.mass, 2)} = ${n(net0 / p.mass, 2)} m/s² = ${n(net0 / p.mass / G, 2)} g`);
+  add('Step along the rail', 'v_next² = v² + 2·a·Δx, a taken at mid-step; repeat',
+    `Δx = ${inch(p.total)} in / 1000 = ${n(p.total / INCH / 1000, 3)} in · every step: x → stretch → F_cords, F_brake, R(v) → a → v_next`);
+  // forces recomputed at sampled steps of the launch
+  const launch = r.speedProfile.filter(([x]) => x <= p.length + 1e-9);
+  const pick = launch.map((pt, i) => [i, ...pt]).filter(([i]) => i < 3 || i % 100 === 0 || i === launch.length - 1);
+  const rows = pick.map(([i, x, sp]) => {
+    const fc = pull(x, p), fbk = brakePull(x, p), rs = resist(sp, p);
+    const a = (fc + p.thrust - rs - fbk) / p.mass;
+    return `<tr><td>${i}</td><td>${inch(x)}</td><td>${n(fc, 1)}</td><td>${n(fbk, 1)}</td><td>${n(rs, 1)}</td><td>${n(a, 2)}</td><td>${n(a / G, 2)}</td><td>${n(sp, 2)}</td></tr>`;
+  });
+  steps.push(`<li><div class="m-label">Steps (sampled)</div><div class="stretch-wrap"><table class="m-table"><thead><tr><th>Step</th><th>x in</th><th>F_cords N</th><th>F_brake N</th><th>R N</th><th>a m/s²</th><th>g</th><th>v m/s</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></li>`);
+  if (released) {
+    const fr = pull(p.length, p), br = brakePull(p.length, p), rr = resist(v, p);
+    add('Release', 'first x where F_cords + T = R + F_brake  (a = 0)',
+      `x = ${inch(p.length)} in: ${n(fr, 1)} + ${n(p.thrust, 1)} ≈ ${n(rr, 1)} + ${n(br, 1)} N · v = ${n(v, 2)} m/s`);
+    const xs = brakeStop ?? p.total;
+    const eb = Math.max(0, xs - p.brakeEngage) / p.brakeNatural;
+    const fb = brakePull(xs, p), fm = pull(xs, p);
+    const cg = p.brakeMass * G * Math.sin(p.rad), cr = p.rolling * p.brakeMass * G * Math.cos(p.rad);
+    const dec = (fb + cg + cr - fm) / p.brakeMass;
+    const at = brakeStop === null ? 'rail end' : 'stop';
+    add(`Brake stretch at ${at}`, 'e = (x − engage) / unstretched',
+      `(${inch(xs)} − ${inch(p.brakeEngage)}) / ${inch(p.brakeNatural)} = ${n(eb, 3)} (${n(eb * 100, 0)}%) → ${p.brakeCount} × ${n(fb / Math.max(1, p.brakeCount), 1)} N = ${n(fb, 1)} N`);
+    add(`Carriage decel at ${at}`, 'a = (F_brake + m_c·g·sin θ + μ·m_c·g·cos θ − F_cords) / m_c',
+      `(${n(fb, 1)} + ${n(cg, 1)} + ${n(cr, 1)} − ${n(fm, 1)}) / ${n(p.brakeMass, 2)} = ${n(dec, 1)} m/s² = ${n(dec / G, 1)} g`);
+    add('Launch energy', 'KE = ½·m·v²',
+      `½ × ${n(p.mass, 2)} × ${n(v, 2)}² = ${n(0.5 * p.mass * v * v, 0)} J · target ½ × ${n(p.mass, 2)} × ${n(p.target, 2)}² = ${n(targetEnergy, 0)} J`);
+    add('Ideal bungee work', 'W = KE_target + m·g·L·sin θ − T·L',
+      `${n(targetEnergy, 0)} + ${n(inclineWork, 0)} − ${n(p.thrust, 1)} × ${n(p.length, 3)} m = ${n(targetEnergy + inclineWork - engineWork, 0)} J${idealBungeeWork === 0 ? ' → 0' : ''}`);
+  }
+  $('math-steps').innerHTML = steps.join('');
+}
+
 function calculate() {
   const totalInches = val('total');
   const p = {
@@ -597,6 +659,7 @@ function calculate() {
   $('brake-stop-note').classList.toggle('energy-short', released && (brakeStop === null || leftIn < marginIn));
   $('force-basis').textContent = mode === 'bungee' ? `${p.forceCase === 'mid' ? 'Midpoint' : p.forceCase === 'low' ? 'Low' : 'High'} MIL-C-5651 spec force fit, not measured cord data` : 'Constant applied force';
   renderStretch(p, released, brakeStop);
+  renderMath({ p, released, v, brakeStop, speedProfile, targetEnergy, inclineWork, engineWork, idealBungeeWork });
   $('speed-release').textContent = released ? `${fmt(exitSpeed, 1)} m/s at ${fmt(p.length / INCH, 1)} in release` : 'No release before rail end';
   $('speed-rail-end').textContent = railEndSpeed === null ? 'Rail end not reached' : `${fmt(railEndSpeed, 1)} m/s at rail end`;
   drawSpeed(speedProfile, p, exitSpeed, railEndSpeed, brakeStop, rebound, released);
